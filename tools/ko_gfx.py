@@ -227,9 +227,19 @@ class Spr:
         R=s.p[s.a].copy(); R[s.a==0]=s.b; s.c=[R,np.zeros(s.a.shape,bool)]; s.R0=R.copy(); return s.c
     def wipe(s,*B):
         for x0,y0,x1,y1 in B: s.c[0][y0:y1,x0:x1]=s.b
-    def done(s,n=16):
-        R=s.c[0]; ch=(R!=s.R0).any(-1); q=s.p[1:n]; k=((R[:,:,None]-q[None,None])**2).sum(-1); g=k.argmin(-1)+1; z=((R-s.b)**2).sum(-1); g[z<=k.min(-1)]=0
+    def done(s,n=16,z0=0):
+        """z0 = 바탕색의 색 번호(0번이 투명이 아니라 흰색으로 찍히는 그림은 실제 바탕 번호를 줄 것)"""
+        R=s.c[0]; ch=(R!=s.R0).any(-1); q=s.p[1:n]; k=((R[:,:,None]-q[None,None])**2).sum(-1); g=k.argmin(-1)+1; z=((R-s.b)**2).sum(-1); g[z<=k.min(-1)]=z0
         a=np.where(ch,g,s.a).astype(np.uint8); o,w,h=s.L[s.i]; f=a.reshape(-1,2); s.d[o:o+w*h//2]=(f[:,0]<<4|f[:,1]).astype(np.uint8).tobytes()
+def dots(S,i,L,white=15,black=1):
+    """번짐 없는 흰 도트 글자(갈무리11 보통) + 1점 검은 테두리"""
+    from PIL import ImageFont,ImageDraw
+    ft=ImageFont.truetype('C:/claude/utils/font/Galmuri-v2.40.3/Galmuri11.ttf',12); o,w,h=S.L[i]; im=Image.new('1',(w,h)); g=ImageDraw.Draw(im); g.fontmode='1'
+    for j,t in enumerate(L): b=g.textbbox((0,0),t,font=ft); assert 3+b[2]-b[0]<w; g.text((3-b[0],2+j*15-b[1]),t,font=ft,fill=1)
+    m=np.asarray(im).astype(bool); p=np.pad(m,1); e=np.zeros((h,w),bool)
+    for dy in range(3):
+        for dx in range(3): e|=p[dy:dy+h,dx:dx+w]
+    assert not m[[0,-1]].any() and not m[:,[0,-1]].any(); a=np.where(m,white,np.where(e,black,0)).astype(np.uint8); f=a.reshape(-1,2); S.d[o:o+w*h//2]=(f[:,0]<<4|f[:,1]).tobytes()
 INK=(56,56,56)
 @job
 def SELBG3():
@@ -250,7 +260,7 @@ def SELBG3_2():
         c=S.open(i); S.wipe((22,2,128,32)); q=near((72,56,216)); put(c,t,64,9,17,18,q,q,(.4,.4),f='jua',align='c'); S.done(14)
     for i,t in enumerate(('청소 도구로|놀지 않기','음식을|가져오지 않기','위험한 곳에|가지 않기','말투에|신경 쓰기'),10):
         c=S.open(i); S.wipe((10,4,118,74),(1,10,127,70)); q=near((80,72,128)); put(c,'이달의 목표',64,9,21,26,q,q,(.35,.35),f='jua',align='c'); L=t.split('|'); put(c,L[0],30,42,14.5,15,q,q,(.35,.35),f='jua'); put(c,L[1],30,59,14.5,15,q,q,(.35,.35),f='jua'); put(c,'·',18,42,14,15,q,q,(1.5,1.5),f='x'); S.done(14)
-    c=S.open(14); S.wipe((0,0,208,32)); put(c,'캐릭터 조합에 따라서는',3,3,12.5,11.5,W_,None,f='b'); put(c,'공격이 맞지 않는 경우도 있습니다.',3,18,12.5,11.5,W_,None,f='b',maxw=203); S.done(); return bytes(S.d)
+    dots(S,14,('캐릭터 조합에 따라서는','공격이 맞지 않는 경우도 있습니다.')); return bytes(S.d)
 def stamp(S,i):
     from PIL import ImageDraw
     c=S.open(i,(0,0,0)); h,w=S.a.shape; an=np.radians(13.6); yy,xx=np.mgrid[0:h,0:w]; X,Y=xx-36.5,yy-27; u=X*np.cos(an)-Y*np.sin(an); v=X*np.sin(an)+Y*np.cos(an); c[0][(abs(u)<25)&(abs(v)<11.5)]=0
@@ -260,8 +270,10 @@ def SELBG2(): S=Spr('SELBG2'); stamp(S,4); return bytes(S.d)
 @job
 def SELBG4():
     S=Spr('SELBG4'); stamp(S,20)
-    c=S.open(18,gfx.rgb(np.array(SPAL['SELBG4.18'][11]))); S.wipe((0,0,64,32)); put(c,'조수',32,2,29,27,(216,96,96),None,f='jua',align='c',tex=chalk(3)); S.done()
-    c=S.open(19); S.wipe((0,0,64,32)); put(c,'상대',32,2,31,27,BK,None,f='x',align='c'); S.done(); return bytes(S.d)
+    c=S.open(18,gfx.rgb(np.array(SPAL['SELBG4.18'][11]))); S.wipe((0,0,64,32)); put(c,'조수',32,2,29,27,(216,96,96),None,f='jua',align='c',tex=chalk(3)); S.done(z0=11)
+    c=S.open(19); S.wipe((0,0,64,32)); put(c,'상대',32,2,31,27,BK,None,f='x',align='c'); S.done()
+    import struct; q=0x584; assert S.d[q:q+32]==struct.pack('>16H',*SPAL['SELBG3_2.14']); S.d[q+2:q+4]=b'\x80\x00'   # 안내 글 색표의 안 쓰는 1번 = 검은 테두리(dots)
+    return bytes(S.d)
 @job
 def TTL2_N():
     """타이틀 «すぺしゃるでぃすく» → 분사 글씨 «스페셜 디스크». 바탕은 글씨 없는 TTL_N 에서 가져옴"""
