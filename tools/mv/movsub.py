@@ -10,7 +10,7 @@ import copy, os, re, struct, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import tm1, tm1enc, tm1band
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 FONT = os.environ.get('MOVSUB_FONT', r'C:\claude\utils\font\nanum-gothic\NanumGothicExtraBold.ttf')   # 12-15 굵게: 192폭 1화소 줄기가 새턴 3화소 늘림에서 줄무늬로 보여
 STYLE = {288: (16, 18, 40), 192: (11, 13, 28)}      # 화면 폭 → (글자 px, 줄 간격, 띠 높이 — 4의 배수)
@@ -146,6 +146,15 @@ def render(img, disp, hgt, lines, w, white=None):
     return img
 
 
+BLUR = (0, 1.5, 3, 6, 12, 40)      # 용량이 모자라면 자막 뒤 바탕만 이만큼 흐리게(글자는 또렷하게)
+
+
+def soften(img, y0, lv):
+    if lv:
+        t = max(0, y0 - 8); c = img.crop((0, t, img.width, img.height)).filter(ImageFilter.GaussianBlur(BLUR[lv])); img.paste(c.crop((0, y0 - t, c.width, c.height)), (0, y0))
+    return img
+
+
 def make_inter(template, comp):
     """NOP·빈 덩어리 자리에 넣을 인터 프레임(위쪽 블록 전부 «그대로») — 카오스 시드 moviesub.make_inter"""
     h = tm1.header(template)
@@ -166,11 +175,20 @@ def make_inter(template, comp):
     return fr
 
 
+def to_inter(fr):
+    """기준 프레임 → 이어지는 프레임(위쪽은 칸 전부 그대로 새로 그림 = 같은 화면). 아래 자막 띠에서 «안 바뀐 칸 건너뜀»을 쓸 수 있어 용량이 크게 준다"""
+    g = copy.copy(fr); hs = fr.h['size']; hb = bytearray(fr.buf[i] ^ fr.buf[i + 1] for i in range(1, hs))
+    hb[11] = (hb[11] | tm1.FLAG_INTERFRAME) & ~tm1.FLAG_KEYFRAME & 0xFF
+    b = tm1enc.enc_header(bytes(hb), hs, 0); g.buf = bytes([fr.buf[0]] + b[1:hs]) + bytes([0]); g.key = 0; g.cbits = [bytes(fr.rowsize)] * (fr.hgt >> 2)
+    return g
+
+
 def is_real(b):
     return len(b) >= 2 and tm1.COMP[tm1.header(b)['compression']][0]
 
 
-def burn(src, cues, last=None, log=print):
+def burn(src, cues, last=None, log=print, first=0, prior=None):
+    """first > 0 = 기준 프레임에서 시작하는 구간만(나눠 굽기) → 그 구간 덩어리만 돌려줌"""
     d = open(src, 'rb').read()
     fr_all = tm1.avi_frames(src)
     template = next(b for _, b in fr_all if is_real(b))
@@ -186,9 +204,12 @@ def burn(src, cues, last=None, log=print):
     qs = [0.0] * len(RATES)
     sc = split_cues(cues, min(widths))                                   # 줄 접기는 가장 좁은 폭 기준
     A, B = (tm1.Decoder(), tm1.Decoder()) if b16 else (tm1.GDecoder(), tm1.GDecoder())   # ★24비트 = 게임 모델(좌우 화소)
-    out = []; extra = 0; t0 = time.time(); prev_lines = None; nre = dropped = over = oob = 0
+    out = []; extra = 0; t0 = time.time(); prev_lines = None; nre = dropped = over = oob = nstuck = nblur = ninter = 0
     n = len(fr_all) if last is None else min(last, len(fr_all))
-    for k in range(n):
+    for k in range(first):
+        qs = [max(0.0, q + (prior or fb)[k] - 307200.0 * r * dt) for q, r in zip(qs, RATES)]      # prior = 앞 구간을 이미 구운 파일의 실제 양
+    if first: assert is_real(fr_all[first][1]) and tm1.header(fr_all[first][1])['kflags'] & tm1.FLAG_KEYFRAME
+    for k in range(first, n):
         off, b = fr_all[k]
         t = k * dt
         q0 = qs; qs = [max(0.0, q + fb[k] - 307200.0 * r * dt) for q, r in zip(qs, RATES)]   # 바꾸지 않은 프레임이면 이대로
@@ -196,7 +217,7 @@ def burn(src, cues, last=None, log=print):
         lines = c[2] if c else None
         if is_real(b):
             template = b; disp = tm1.header(b)['xsize']; band = STYLE[disp][2]
-            if lines is None and A.frame is not None and B.frame is not None:
+            if lines is None and (first == k or A.frame is not None and B.frame is not None):
                 same = B.frame == A.frame and getattr(B, 'dframe', None) == getattr(A, 'dframe', None)
                 if same or tm1.header(b)['kflags'] & tm1.FLAG_KEYFRAME:
                     A.decode(b); B.decode(b); out.append(b); prev_lines = None
@@ -212,19 +233,40 @@ def burn(src, cues, last=None, log=print):
                 continue
             prevB = copy.deepcopy(B.frame); prevBd = copy.deepcopy(getattr(B, 'dframe', None))
             fr = make_inter(template, comp)
-        nw = len(A.frame[0]); y0 = hgt - band
+        nw = len(A.frame[0]); y0 = hgt - band; hadprev = prevB is not None
         cur = [list(r) for r in A.frame]; curd = [list(r) for r in A.dframe] if not b16 else None
         if prevB is None:
             prevB = [[0] * nw for _ in range(hgt)]; prevBd = [[0] * nw for _ in range(hgt)]
         limit = int(min(buf, len(b) + allow_multi(q0, fb, k, dt, caps)))
-        tol = None; coarse = 0; use = lines; white = WHITE
+        tol = None; coarse = 0; use = lines; white = WHITE; blur = 0
+        if first and k == first: limit = buf                              # 나눠 굽기의 첫 프레임: 앞 화면을 못 쓰므로 여유(합친 뒤 전체 버킷으로 확인)
+        fresh = False                                                     # 장면·가사가 바뀜 → 앞 화면을 남기지 않음
+        if b16 and hadprev:
+            u = lambda v: ((v >> 10) & 31) + ((v >> 5) & 31) + (v & 31)
+            df = [abs(u(prevB[y][x]) - u(A.frame[y][x])) for y in range(y0, hgt, 3) for x in range(0, nw, 3)]
+            fresh = lines != prev_lines or sum(df) / len(df) > 14
         while True:
             if b16:
-                img = render(Image.frombytes('RGB', (disp, hgt), tm1.to_rgb(A.frame, True)), disp, hgt, use, disp, white); px = img.load()
+                img = render(soften(Image.frombytes('RGB', (disp, hgt), tm1.to_rgb(A.frame, True)), y0, blur), disp, hgt, use, disp, white); px = img.load()
                 tg = [[([px[2 * x, y][0] >> 3, px[2 * x + 1, y][0] >> 3], [px[2 * x, y][1] >> 3, px[2 * x + 1, y][1] >> 3],
                         [px[2 * x, y][2] >> 3, px[2 * x + 1, y][2] >> 3]) for x in range(nw)] for y in range(hgt)]
                 E = tm1band.BandEnc(A.tab, A.key[0], True, fr.bw, fr.bt, y0, tol, coarse)
-                bops, bcb = E.encode([list(r) for r in cur], prevB, tg, fr.key)
+                force = set(); stuck = False
+                while True:                       # 막히면 왼쪽 «건너뜀» 칸을 부호화로 바꿔 다시(VIRUS movsub2)
+                    try:
+                        bops, bcb = E.encode([list(r) for r in cur], prevB, tg, fr.key, force); break
+                    except tm1band.Stuck as e:
+                        by = e.y >> 2; cand = [q for q in range(e.blk - 1, -1, -1) if (by, q) not in force]
+                        if fr.key or not cand and (by, e.blk) in force: stuck = True; break
+                        force.add((by, cand[0]) if cand else (by, e.blk)); E = tm1band.BandEnc(A.tab, A.key[0], True, fr.bw, fr.bt, y0, tol, coarse)
+                if stuck:                         # 그래도 막히면 허용 오차 ↑ → 거칠게 → 글자 조금 어둡게(자막은 빼지 않음)
+                    nstuck += 1
+                    if fr.key and hadprev: fr = to_inter(fr); ninter += 1; continue
+                    if E.tol < 256 and not fr.key: tol = min(256, E.tol * 2)
+                    elif coarse < 8: coarse += 1
+                    elif white > 120: white -= 16; coarse = 0
+                    else: raise SystemExit('⛔ 프레임 %d 막힘 못 풂' % k)
+                    continue
             else:
                 img = render(Image.frombytes('RGB', (disp, hgt), tm1.game_rgb(A.frame, A.dframe)), disp, hgt, use, disp)
                 px = img.load()
@@ -243,6 +285,14 @@ def burn(src, cues, last=None, log=print):
             if wr and white > 160:                                     # 가운데 화소 넘침 = 바탕 얼리지 말고 이 프레임 글자만 조금 어둡게
                 white -= 16; continue
             # 넘치면 띠 바탕을 앞 프레임에 더 많이 맡김(허용 오차 ↑ → 256 = 띠 전체 그대로). ⛔자막 빼기 금지 — 깜빡임(2026-10-27 하스피 R12M40)
+            if b16 and fr.key and hadprev:
+                fr = to_inter(fr); tol = None; coarse = 0; blur = 0; white = WHITE; ninter += 1; continue
+            if b16 and lines and blur < len(BLUR) - 1 and E.tol >= 4:
+                blur += 1; nblur += blur == 1; continue
+            if fresh and E.tol >= 4 and coarse < 3:
+                coarse += 1; continue
+            if fresh and E.tol >= 4 and len(nb) <= buf and not wr and not getattr(E, 'oob', 0):
+                over += 1; break
             if E.tol < 256:
                 if E.tol <= 16 < min(256, E.tol * 2): dropped += 1   # «바탕 얼림»(허용 오차 16 넘김) 들어간 프레임 수(변수 이름은 예전 그대로)
                 tol = min(256, E.tol * 2)
@@ -261,8 +311,8 @@ def burn(src, cues, last=None, log=print):
         out.append(nb); prev_lines = use
         if k % 300 == 0:
             log('  %s %d/%d %.0fs' % (os.path.basename(src), k, n, time.time() - t0))
-    out += [b for _, b in fr_all[n:]]
-    return out, dict(nre=nre, dropped=dropped, over=over, oob=oob)
+    if not first and last is None: out += [b for _, b in fr_all[n:]]
+    return out, dict(nre=nre, dropped=dropped, over=over, oob=oob, stuck=nstuck, blur=nblur, inter=ninter)
 
 
 def write_avi(src, frames_new, dst):
@@ -371,7 +421,48 @@ def main():
     tm1.to_mp4(os.path.join(OUT, arg + '.AVI'), os.path.join(OUT, 'mp4', arg + '.mp4'))
 
 
+def seg(j):
+    nm, a, b = j
+    return a, burn(os.path.join(MVD, nm + '.AVI'), cues_of(nm), b, log=lambda *x: None, first=a)
+
+
+def par(nm, nproc=12, step=30):
+    """기준 프레임에서 나눠 동시에 굽고, 합친 뒤 전체를 순서대로 풀어 검산: 띠 위 = 원본, 속도별 버킷 ≤ 원본 한도"""
+    import multiprocessing as mp
+    src = os.path.join(MVD, nm + '.AVI'); fr = tm1.avi_frames(src); n = len(fr); S = [0]
+    for k, (_, b) in enumerate(fr):
+        if k - S[-1] >= step and is_real(b) and tm1.header(b)['kflags'] & tm1.FLAG_KEYFRAME: S.append(k)
+    J = [(nm, a, b) for a, b in zip(S, S[1:] + [n])]; J.sort(key=lambda j: j[1] - j[2]); R = {}; t0 = time.time()
+    with mp.Pool(nproc) as pool:
+        for a, r in pool.imap_unordered(seg, J): R[a] = r; print('  구간', len(R), '/', len(J), a, r[1], '%.0fs' % (time.time() - t0), flush=True)
+    out = [b for a in sorted(R) for b in R[a][0]]; assert len(out) == n
+    st = {k: sum(r[1][k] for r in R.values()) for k in R[0][1]}
+    finish(nm, fr, out, st)
+
+
+def redo(nm, a):
+    """a 부근 기준 프레임부터 끝까지, 이미 구운 앞부분의 실제 용량을 이어받아 한 줄로 다시 굽기"""
+    src = os.path.join(MVD, nm + '.AVI'); dst = os.path.join(OUT, nm + '.AVI'); fr = tm1.avi_frames(src); cur = [b for _, b in tm1.avi_frames(dst)]
+    a = max(k for k in range(a + 1) if is_real(fr[k][1]) and tm1.header(fr[k][1])['kflags'] & tm1.FLAG_KEYFRAME)
+    o, st = burn(src, cues_of(nm), len(fr), first=a, prior=frame_bytes(open(dst, 'rb').read())); finish(nm, fr, cur[:a] + o, st)
+
+
+def finish(nm, fr, out, st):
+    src = os.path.join(MVD, nm + '.AVI')
+    dst = os.path.join(OUT, nm + '.AVI'); z = write_avi(src, out, dst); print(nm, st, z)
+    d, e = open(src, 'rb').read(), open(dst, 'rb').read(); dt = struct.unpack_from('<I', d, d.find(b'avih') + 8)[0] / 1e6; env = envelope()
+    for r in RATES: print('  속도', r, '원본 %d · 새 %d · 한도 %d' % (bucket_peak(frame_bytes(d), dt, 307200 * r), bucket_peak(frame_bytes(e), dt, 307200 * r), env[r]))
+    A, B = tm1.Decoder(), tm1.Decoder(); cu = cues_of(nm); bad = w = 0; want = {int((a + b) / 2 / dt): i for i, (a, b, _) in enumerate(cu)}; pics = []
+    for k, ((_, a), (_, b)) in enumerate(zip(fr, tm1.avi_frames(dst))):
+        if len(a) >= 2: A.decode(a)
+        if len(b) >= 2: B.decode(b)
+        H = tm1.header(fr[0][1]); y0 = H['ysize'] - STYLE[H['xsize']][2]; on = any(c[0] - .1 <= k * dt < c[1] + .1 for c in cu)
+        bad += any((B.frame[y][x] ^ A.frame[y][x]) & 0x7FFFFFFF for y in range(y0 if on else len(A.frame)) for x in range(len(A.frame[0]))) if (on or not fr[k][1] or len(a) >= 2) else 0
+        if k in want: pics.append(Image.frombytes('RGB', (H['xsize'], H['ysize']), tm1.to_rgb(B.frame, True)))
+    c = 4; W, HH = pics[0].size; im = Image.new('RGB', (W * c, HH * -(-len(pics) // c)))
+    for i, q in enumerate(pics): im.paste(q, (i % c * W, i // c * HH))
+    im.save(os.path.join(OUT, nm + '.png')); print('✅ 검산 끝 원본과 다른 프레임(띠 밖·자막 없는 때)', bad)
+
+
 if __name__ == '__main__':
-    sys.stdout.reconfigure(encoding='utf-8')
-    nm = sys.argv[1]; src = os.path.join(MVD, nm + '.AVI'); fr, st = burn(src, cues_of(nm), int(sys.argv[2]) if len(sys.argv) > 2 else None)
-    dst = os.path.join(OUT, nm + '.AVI'); r = write_avi(src, fr, dst); print(nm, st, r)
+    sys.stdout.reconfigure(encoding='utf-8'); redo(sys.argv[1], int(sys.argv[2])) if len(sys.argv) > 2 else par(sys.argv[1])

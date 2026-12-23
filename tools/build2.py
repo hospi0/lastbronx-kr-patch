@@ -66,8 +66,8 @@ end=D.nsec
 if N==1:
     old=rdf('MAIN/SCR_TRY.BIN'); scr=old+bytes(subhook.OFF-len(old))+res; LB=37859; sb=subs('MAIN/SCR_TRY.BIN'); write(LB,scr,sb); setdir('MAIN/SCR_TRY.BIN',LB,len(scr)); cur=LB+ns(len(scr))
     AV={}
-    for p in glob.glob('work/mv/out/ED*.AVI'): AV['MOVIE/'+os.path.basename(p)]=open(p,'rb').read()
-    assert len(AV)==9; S0,S1=F['MOVIE/EDJO.AVI'][0],LB; sb=subs('MOVIE/EDJO.AVI'); order=sorted(AV,key=lambda k:F[k][0]); tot=sum(ns(len(v)) for v in AV.values()); out=[]
+    for p in glob.glob('work/mv/out/ED*.AVI')+['work/mv/out/OP.AVI']: AV['MOVIE/'+os.path.basename(p)]=open(p,'rb').read()
+    assert len(AV)==10; S0,S1=F['MOVIE/OP.AVI'][0],LB; sb=subs('MOVIE/EDJO.AVI'); order=sorted(AV,key=lambda k:F[k][0]); tot=sum(ns(len(v)) for v in AV.values()); out=[]
     # 원래 구역에 못 들어가는 만큼 작은 것부터 끝으로
     for k in sorted(order,key=lambda k:len(AV[k])):
         if tot<=S1-S0: break
