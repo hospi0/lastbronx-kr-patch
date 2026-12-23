@@ -17,6 +17,8 @@ hook:
  cmp/eq #2,r0
  bt play
  cmp/eq #3,r0
+ bt play
+ cmp/eq #4,r0
  bf decided
 play:
  mov.l @({SLOT},r4),r1
@@ -42,6 +44,9 @@ hend:
  cmp/eq r2,r0
  bt known
  mov.l r2,@r1
+ mov.w @(10,r4),r0
+ mov.l #{tot0},r1
+ mov.l r0,@r1
  mov.l #{ent},r1
  mov.l #{NENT},r3
  mov #0,r5
@@ -68,9 +73,16 @@ known:
  mov.l @r1,r5
  tst r5,r5
  bt decided
+ mov.b @(1,r4),r0
+ mov.l #{tot0},r1
+ cmp/eq #2,r0
+ bf tkeep
+ mov.w @(10,r4),r0
+ mov.l r0,@r1
+tkeep:
  mov.w @(12,r4),r0
  mov r0,r3
- mov.w @(10,r4),r0
+ mov.l @r1,r0
  sub r3,r0
  mov r0,r3
  mov.l #{B1},r6

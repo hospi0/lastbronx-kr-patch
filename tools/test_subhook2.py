@@ -84,10 +84,20 @@ for k in keys:
             fb=np.zeros((448,352),int); assert draw(m,fb)==len(want); r=ref(want); assert (fb==r).all(),(k,want,np.argwhere(fb!=r)[:4]); pages+=1; cur=want
             if len(want)==2 and len(shots)<12: shots.append(fb.copy())
     if P_: assert cur==P_[-1][1],(k,'마지막 쪽이 안 뜸',P_[-1][0]*8,tot)
+    # 실제 게임의 끝부분을 한 프레임씩: 남은 시간(+0xC)은 계속 1씩 줄고, 상태 3·4 에서는 전체 칸(+0xA)이 마지막 조각 길이(11)로 바뀐다
+    tick(0,tot,tot); setname('ZZ_NONE'); tick(2,tot,0); setname(k)
+    if P_:
+        N=min(tot,40); a3=min(N,16); seq=[]
+        for rem in range(N,-1,-1):
+            st=2 if rem>a3 else 3 if rem>5 else 4
+            if N==tot and rem==N: st=2
+            H[(S&0xffffff)+1]=st; m.w16(S+10,tot if st==2 else 11); m.w16(S+12,rem); q,n=call(m,m.r32(c['frlit'])); mx=max(mx,n)
+            want=any(tot-rem>=t*8 for t,_ in P_); vis=m.r16(TPL)==0x5000; assert vis==want,(k,'끝부분',st,rem,vis); seq.append(m.r32(RES+8) if vis else 0)
+        run=[x for x,y in zip(seq,[None]+seq) if x!=y]; assert len(run)==len(set(run)) and run[-1],(k,'깜빡임',run)
     assert not tick(0,tot,tot)
 ch=np.flatnonzero(np.frombuffer(bytes(VRAM),np.uint8)!=np.frombuffer(v0,np.uint8)); assert ch[0]>=0x9000 and ch[-1]<h.CMD+2*h.CMDSZ
 a=np.flatnonzero(np.frombuffer(bytes(H),np.uint8)!=np.frombuffer(keep,np.uint8))+0x6000000; o=inf['o']
-bad=[hex(x) for x in a if not(S<=x<S+0x28 or sl<=x<sl+12 or NMP<=x<NMP+16 or RES+8<=x<RES+28 or o['tokbuf']<=x<o['end'] or 0x60FFA00<=x<0x60FFB00 or TPL<=x<TPL+4)]; assert not bad,bad[:9]
+bad=[hex(x) for x in a if not(S<=x<S+0x28 or sl<=x<sl+12 or NMP<=x<NMP+16 or RES+8<=x<RES+32 or o['tokbuf']<=x<o['end'] or 0x60FFA00<=x<0x60FFB00 or TPL<=x<TPL+4)]; assert not bad,bad[:9]
 print('✅ 디스크',DISC,'음성',len(keys),'쪽',pages,'한 프레임 최대 명령',mx,'VRAM',hex(ch[0]),hex(ch[-1]))
 if pi==0:
     os.makedirs('미리보기',exist_ok=True); st=R; C=np.frombuffer(bytes(R['CRAM']),'<u2'); W=Image.new('RGB',(352*3,4*70),(70,90,120))

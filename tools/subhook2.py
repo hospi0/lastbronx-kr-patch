@@ -99,7 +99,7 @@ def build(disc,quiet=False):
     D=data(disc); L=[0]*16; L[1]=0x7FF4; L[3]=0x7FF2; L[7]=0x7FFD; RES=c['RES']; TPL=c['FR'][0]; code0=RES+0x20
     blobs=[('lutdata',struct.pack('>16H',*L)),('expand',expand())]+[(k,D[k]) for k in('ent','tok1','rules','rowt','gofs','gs','st')]
     par=dict(ORIG=c['ORIG'],S=c['S'],SLOT=0x14,TPL=TPL,PRI=PRI,BUF=BUF,CMD=CMD,BUFSZ=BUFSZ,CMDSZ=CMDSZ,LUTV=VR+LUT,V=VR,LUT8=LUT//8,LINESZ=LINESZ,Y1=c['Y1'],NENT=D['nent'],NG=D['NG'],NH=D['NH'],B1=D['B1'],RB=D['RB'],
-             shown=RES+8,bufno=RES+12,prsave=RES+16,lasth=RES+20,curv=RES+24)
+             shown=RES+8,bufno=RES+12,prsave=RES+16,lasth=RES+20,curv=RES+24,tot0=RES+28)
     def lay(n):
         q=code0+(n+3&~3); o={}
         for k,b in blobs: o[k]=q; q+=len(b)
