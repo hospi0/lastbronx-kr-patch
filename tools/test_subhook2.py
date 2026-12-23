@@ -5,7 +5,8 @@ import subhook2 as h, subhook as S1, vtext as V
 from sh2sim import Mem,CPU
 DISC=int(sys.argv[1]); pi,pn=map(int,(sys.argv[2] if len(sys.argv)>2 else '0/1').split('/')); c=h.CFG[DISC]; B=c['base']
 exe,res,inf=h.build(DISC,quiet=pi>0); D0=open(c['exe'],'rb').read(); P=[i for i in range(len(exe)) if exe[i]!=D0[i]]; L=inf['D']['L']; RES=c['RES']; TPL=c['FR'][0]; RTS=0x0600C000
-ST='work/s3.pkl' if DISC==1 else 'work/st2_10자막훅.pkl'
+LOW='low' in sys.argv   # 디스크 1 새턴 모드: 소문자 이름 + 새턴 모드 스테이트
+ST=('work/sm.pkl' if LOW else 'work/s3.pkl') if DISC==1 else 'work/st2_10자막훅.pkl'
 def world(st):
     R=pickle.load(open(st,'rb')); H=bytearray(R['WorkRAMH'])
     for i in P: assert DISC==2 or 1; H[B-0x6000000+i]=exe[i]
@@ -63,7 +64,7 @@ assert bytes(H[ro:ro+len(res)])==res
 stub(m,c['ORIG'],0); keep=bytes(H); v0=bytes(VRAM); m0=m.r32(h.PRI&~3); mx=0; pages=0; shots=[]
 sl=0x060642C8 if DISC==2 else 0x6053DF4; NMP=0x060642B8 if DISC==2 else 0x6053E60
 def setname(s):
-    b=(s+'.BIN\0\0\0\0').encode()
+    b=((s+'.BIN').lower() if LOW else s+'.BIN').encode()+b'\0'*4
     for i,x in enumerate(b): m.w8(NMP+i,x)
 m.w32(c['S']+0x14,sl); m.w32(sl+8,NMP); sz={}
 for f in glob.glob('work/d2/V_*/*.BIN' if DISC==2 else 'work/d1/MAIN/*.BIN'): sz[os.path.basename(f)[:-4]]=os.path.getsize(f)

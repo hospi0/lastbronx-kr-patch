@@ -30,6 +30,7 @@ hl:
  bt hend
  tst r0,r0
  bt hend
+{FOLD}
  mov r2,r3
  shll2 r3
  shll2 r3

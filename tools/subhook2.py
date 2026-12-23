@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """음성 자막 엔진 2판(디스크 1·2 공용, 여러 쪽·압축). build(1|2) → (실행 파일 새 바이트, 상주 자료, 정보). 디스크는 안 건드림.
  상주 0x060F0000~0x060FB800 (두 디스크 SGL 작업 구역 0x060EFFC4 끝 ~ Zbuffer 0x060FB800 사이 빈 곳, 디스크 1 은 0x060F7000 부터 18 KB)
- 자료: 음성 = 파일 이름 해시(h=h*33+c, 16비트, '.' 앞까지) → 문장 흐름 [쪽 시작(8프레임 단위)][토큰…][0]… 다음 [0]=다음 음성 시작
+ 자료: 음성 = 파일 이름 해시(h=h*33+c, 16비트, '.' 앞까지. 디스크 1 은 fold=0xDF 로 대소문자 구분 없음 — 새턴 모드는 sr_*.bin 소문자 이름을 씀) → 문장 흐름 [쪽 시작(8프레임 단위)][토큰…][0]… 다음 [0]=다음 음성 시작
  토큰 = 1/2바이트(BPE) → 글자 번호(0 줄바꿈, 1~NH 반칸). 글꼴 = 줄 반복 표시 24비트 + 줄 번호 1/2바이트, 테두리는 그릴 때 만든다."""
 import struct,sys,os,csv,re,json,collections
 import numpy as np
@@ -11,13 +11,13 @@ import subhook as S1, vtext as V
 HALF=S1.HALF; GH=26; MAGIC=0x4C424B32; PRI=0x060FFDB2; VR=0x25C00000
 BUF=0x9000; LINESZ=320//2*GH; BUFSZ=2*LINESZ; LUT=BUF+2*BUFSZ; CMD=LUT+0x40; CMDSZ=0xC0; PITCH=28; RES_END=0x060FB800
 CFG={1:dict(exe='work/d1/LB.EXE',base=0x600D300,S=0x060934D4,ORIG=0x0602B242,RES=0x060F7000,Y1=392,FR=(0x0602BDC0,0x0602BDF2),frlit=0x600D56C,endlit=0x60B2628,endval=0x860B260E,
-            WAIT=0x0602131E,waitlit=0x600DCE4,LD=(0x0602C2B6,0x0602C308),BUFP=0x0606BA98,nrule=60),
+            WAIT=0x0602131E,waitlit=0x600DCE4,LD=(0x0602C2B6,0x0602C308),BUFP=0x0606BA98,nrule=60,fold=0xDF),
      2:dict(exe='work/d2/01EXEC.EXE',base=0x6004000,S=0x0608C7F0,ORIG=0x06020F32,RES=0x060F0000,Y1=408,FR=(0x06021F84,0x06021FD4),frlit=0x6007398,endlit=0x60AE068,endval=0x860AE04E,
             LOAD=0x06022248,loadlit=0x600522C,LD=(0x06020AD0,0x06020B60),FILE='YAMA_TMP.BIN',nrule=1000)}
 ASM=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'subhook2.s'),encoding='utf-8').read()
-def hsh(n):
+def hsh(n,m=255):
     h=0
-    for c in n.split('.')[0].encode(): h=(h*33+c)&0xffff
+    for c in n.split('.')[0].encode(): h=(h*33+(c&m))&0xffff
     return h
 def lines(disc):
     """{음성 이름: [(시작 프레임/8, [줄…])…]}"""
@@ -73,7 +73,7 @@ def data(disc):
         for t,_ in key: st+=bytes([t])+enc(next(it))+b'\0'
     st+=b'\0\0'; assert len(st)<65536
     H=collections.defaultdict(list)
-    for k,P in L.items(): H[hsh(k)].append(k)
+    for k,P in L.items(): H[hsh(k,CFG[disc].get('fold',255))].append(k)
     assert all(len(v)==1 for v in H.values()),[v for v in H.values() if len(v)>1]
     ent=b''.join(struct.pack('>HH',h,off[vs[tuple((t,'|'.join(p)) for t,p in L[v[0]])]]) for h,v in sorted(H.items()))
     # 글꼴
@@ -105,7 +105,7 @@ def build(disc,quiet=False):
         for k,b in blobs: o[k]=q; q+=len(b)
         o['tokbuf']=q; q+=132; o['rowbuf']=q; q+=4*30; o['end']=q; return o
     def asm(o):
-        v={**par,**o}; t=re.sub(r'\{(\w+)\}',lambda m:hex(v[m.group(1)]),ASM); return assemble(t,code0)
+        v={**par,**o}; t=re.sub(r'\{(\w+)\}',lambda m:hex(v[m.group(1)]),ASM.replace('{FOLD}',' and #0x%x,r0'%c['fold'] if 'fold' in c else '')); return assemble(t,code0)
     n=len(asm(lay(0x800))); o=lay(n); code=asm(o); assert len(code)==n
     res=bytearray(o['end']-RES); struct.pack_into('>IIIIIII',res,0,MAGIC,code0,0,0,0,0xFFFFFFFF,0); res[0x20:0x20+n]=code
     for k,b in blobs: res[o[k]-RES:o[k]-RES+len(b)]=b
