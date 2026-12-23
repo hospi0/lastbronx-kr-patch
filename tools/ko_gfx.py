@@ -244,27 +244,32 @@ INK=(56,56,56)
 @job
 def SELBG3():
     S=Spr('SELBG3')
-    for i,t,adv,H in((1,'옥수수',62,92),(2,'하리센',52,62),(4,'흔들흔들',52,62),(5,'청소',60,66),(6,'형님',60,82),(7,'신칸센',50,46)):
-        c=S.open(i); h,w=S.a.shape; S.wipe((0,0,w-1,h-1)); st=(h-H-(4 if i!=4 else 9))/max(1,len(t)-1)
-        for j,ch in enumerate(t): put(c,ch,35,int(1+j*st),adv,H,INK,INK,(1.3,1.3),f='brush',align='c',maxw=66)
+    for i,t,adv,H in((1,'옥수수',62,92),(2,'하리센',52,62),(4,'흔들흔들',50,53),(5,'청소',60,66),(6,'형님',60,82),(7,'신칸센',46,36)):
+        c=S.open(i); h,w=S.a.shape; S.wipe((0,0,w-1,h-1)); st=(h-H-(4 if i!=4 else 12))/max(1,len(t)-1); y0=5 if i==4 else 1
+        for j,ch in enumerate(t): put(c,ch,35,int(y0+j*st),adv,H,INK,INK,(1.3,1.3),f='brush',align='c',maxw=66)
         S.done(12)
     return bytes(S.d)
 @job
 def SELBG3_2():
-    S=Spr('SELBG3_2'); c=S.open(0); S.wipe((4,30,124,53),(28,53,100,76),(97,53,105,72)); g=c[0]; g[30:78][(g[30:78,:,2]>g[30:78,:,0]*.62)|(g[30:78,:,1]>g[30:78,:,0]*.62)]=S.b; co=[(56,56,224),(240,72,80),(240,120,48),(64,176,224),(200,56,224),(104,168,56),(56,176,120)]
+    S=Spr('SELBG3_2'); c=S.open(0); S.wipe((4,30,124,53),(28,53,100,76),(97,53,106,74)); g=c[0]; g[30:78][(g[30:78,:,2]>g[30:78,:,0]*.62)|(g[30:78,:,1]>g[30:78,:,0]*.62)]=S.b; co=[(56,56,224),(240,72,80),(240,120,48),(64,176,224),(200,56,224),(104,168,56),(56,176,120)]
     def near(q): return tuple(S.p[1:15][((S.p[1:15]-np.array(q))**2).sum(-1).argmin()])
     for j,ch in enumerate('생일을'): put(c,ch,44+j*20,34,20,18,near(co[j]),near(co[j]),(.4,.4),f='jua',align='c')
     for j,ch in enumerate('축하해요'): put(c,ch,37+j*18,55,18,18,near(co[j+3]),near(co[j+3]),(.4,.4),f='jua',align='c')
     S.done(15)
     for i,t in enumerate('조 군/쿠로사와 군/리사 양/나기 양/켄 군/토미이에 군/요코 양/유사쿠 군/자이모쿠 군'.split('/'),1):
-        c=S.open(i); S.wipe((22,2,128,32)); q=near((72,56,216)); put(c,t,64,9,17,18,q,q,(.4,.4),f='jua',align='c'); S.done(14)
+        c=S.open(i); S.wipe((0,0,128,32)); q=near((72,56,216)); put(c,t,64,9,17,18,q,q,(.4,.4),f='jua',align='c'); S.done(14)
     for i,t in enumerate(('청소 도구로|놀지 않기','음식을|가져오지 않기','위험한 곳에|가지 않기','말투에|신경 쓰기'),10):
-        c=S.open(i); S.wipe((10,4,118,74),(1,10,127,70)); q=near((80,72,128)); put(c,'이달의 목표',64,9,21,26,q,q,(.35,.35),f='jua',align='c'); L=t.split('|'); put(c,L[0],30,42,14.5,15,q,q,(.35,.35),f='jua'); put(c,L[1],30,59,14.5,15,q,q,(.35,.35),f='jua'); put(c,'·',18,42,14,15,q,q,(1.5,1.5),f='x'); S.done(14)
+        c=S.open(i); S.wipe((10,4,118,77),(1,10,127,70)); q=near((80,72,128)); put(c,'이달의 목표',64,9,21,26,q,q,(.35,.35),f='jua',align='c'); L=t.split('|'); put(c,L[0],30,42,14.5,15,q,q,(.35,.35),f='jua'); put(c,L[1],30,59,14.5,15,q,q,(.35,.35),f='jua'); put(c,'·',18,42,14,15,q,q,(1.5,1.5),f='x'); S.done(14)
     dots(S,14,('캐릭터 조합에 따라서는','공격이 맞지 않는 경우도 있습니다.')); return bytes(S.d)
 def stamp(S,i):
+    """도장: 테두리와 글자 사이 빈 띠(기울인 좌표 u·v)를 경계로 안쪽만 비운 뒤 주황 글자 + 1점 검은 테두리. 색 번호로 직접 그림"""
     from PIL import ImageDraw
-    c=S.open(i,(0,0,0)); h,w=S.a.shape; an=np.radians(13.6); yy,xx=np.mgrid[0:h,0:w]; X,Y=xx-36.5,yy-27; u=X*np.cos(an)-Y*np.sin(an); v=X*np.sin(an)+Y*np.cos(an); c[0][(abs(u)<25)&(abs(v)<11.5)]=0
-    ft=font('x',22*8); m=Image.new('L',(72*8,56*8),0); ImageDraw.Draw(m).text((36.5*8,27*8),'결정',font=ft,fill=255,anchor='mm'); m=m.rotate(13.6,Image.BICUBIC,center=(36.5*8,27*8)).resize((72,56),Image.BOX); a=np.asarray(m)[...,None]/255.; col=np.array(max(S.p[1:16],key=lambda q:q[0]+q[1])); c[0][:]=np.maximum(c[0],col*a); S.done()
+    import cv2
+    o,w,h=S.L[i]; a=spr.get(bytes(S.d),S.L[i]).copy(); p=gfx.rgb(np.array(SPAL['%s.%d'%(S.n,i)])).astype(float); 
+    an=np.radians(13.6); yy,xx=np.mgrid[0:h,0:w]; X,Y=xx-36.5,yy-27; u=X*np.cos(an)-Y*np.sin(an); v=X*np.sin(an)+Y*np.cos(an); a[(u>-25.3)&(u<23.4)&(v>-12.4)&(v<13.4)]=0
+    ft=font('x',24*8); m=Image.new('L',(w*8,h*8),0); ImageDraw.Draw(m).text((35.6*8,27.7*8),'결정',font=ft,fill=255,anchor='mm'); m=np.asarray(m.rotate(13.6,Image.BICUBIC,center=(35.6*8,27.7*8)).resize((w,h),Image.BOX))/255.
+    use=np.unique(spr.get(bytes(S.d),S.L[i])); use=use[use>0]; q=p[use]; k=cv2.dilate(m,np.ones((3,3)))>.5; hot=q[(q[:,0]+q[:,1]-q[:,2]).argmax()]; R=hot*np.clip(m*1.25,0,1)[...,None]; n=use[((R[:,:,None]-q)**2).sum(-1).argmin(-1)]
+    a[k]=n[k]; f=a.reshape(-1,2).astype(np.uint8); S.d[o:o+w*h//2]=(f[:,0]<<4|f[:,1]).tobytes()
 @job
 def SELBG2(): S=Spr('SELBG2'); stamp(S,4); return bytes(S.d)
 @job
